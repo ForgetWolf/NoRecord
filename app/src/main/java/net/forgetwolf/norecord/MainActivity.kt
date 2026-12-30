@@ -110,7 +110,7 @@ private fun SettingsScreen(repository: SettingsRepository) {
                     onRule = { key, checked -> repository.setRule(app.packageName, key, checked) })
             }
             item {
-                Text("禁止屏幕捕获针对录屏授权和无障碍截图，不影响应用保存自己的图片。亮度规则针对窗口亮度覆盖。修改后在下一次请求或窗口更新时生效；已有录屏请先结束。",
+                Text("投影与主动截图可独立限制；主动截图覆盖无障碍截图及无障碍系统截图动作，不影响录屏取帧或保存自身图片。亮度规则针对窗口亮度覆盖。修改后在下一次请求或窗口更新时生效；已有录屏请先结束。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp))
             }
@@ -121,7 +121,8 @@ private fun SettingsScreen(repository: SettingsRepository) {
 @Composable
 private fun AppCard(app: ScopedApp, state: SettingsState, expanded: Boolean,
                     onExpand: () -> Unit, onRule: (String, Boolean) -> Unit) {
-    val capture = app.packageName in state.blockedCapture
+    val projection = app.packageName in state.blockedProjection
+    val screenshots = app.packageName in state.blockedScreenshots
     val brightness = app.packageName in state.systemBrightness
     Card(shape = RoundedCornerShape(20.dp)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(16.dp),
@@ -131,7 +132,8 @@ private fun AppCard(app: ScopedApp, state: SettingsState, expanded: Boolean,
                 Text(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(app.packageName, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (capture || brightness) Text(listOfNotNull(if (capture) "禁止捕获" else null,
+                if (projection || screenshots || brightness) Text(listOfNotNull(if (projection) "禁止投影" else null,
+                    if (screenshots) "禁止截图" else null,
                     if (brightness) "系统亮度" else null).joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
@@ -140,8 +142,11 @@ private fun AppCard(app: ScopedApp, state: SettingsState, expanded: Boolean,
         }
         if (expanded) {
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-            RuleSwitch("禁止屏幕捕获", "阻止此应用请求录屏和使用无障碍截图", capture, state.connected) {
-                onRule(Rules.CAPTURE, it)
+            RuleSwitch("禁止屏幕投影", "阻止此应用使用 MediaProjection 录屏或共享屏幕", projection, state.connected) {
+                onRule(Rules.PROJECTION, it)
+            }
+            RuleSwitch("禁止主动截图", "阻止此应用的无障碍截图请求，保留录屏取帧", screenshots, state.connected) {
+                onRule(Rules.SCREENSHOT, it)
             }
             RuleSwitch("亮度跟随系统", "取消此应用对窗口亮度的强制设置", brightness, state.connected) {
                 onRule(Rules.BRIGHTNESS, it)

@@ -10,6 +10,7 @@ import android.media.projection.MediaProjectionManager
 import android.util.Log
 import android.view.WindowManager
 import net.forgetwolf.norecord.config.Rules
+import net.forgetwolf.norecord.config.RuleSnapshot
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.*
@@ -20,7 +21,8 @@ import java.util.concurrent.Executor
 class ModuleEntry : XposedModule() {
     private val installed = mutableSetOf<String>()
     private var preferences: SharedPreferences? = null
-    @Volatile private var captureBlocked = false
+    @Volatile private var projectionBlocked = false
+    @Volatile private var screenshotBlocked = false
     @Volatile private var followBrightness = false
     // SharedPreferences listeners are weakly held: retain ours for this process's lifetime.
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -81,9 +83,10 @@ class ModuleEntry : XposedModule() {
         install("rules.preferences") {
             val prefs = getRemotePreferences(Rules.GROUP)
             fun reload() {
-                val values = prefs.all
-                captureBlocked = packageName in Rules.packages(values, Rules.CAPTURE)
-                followBrightness = packageName in Rules.packages(values, Rules.BRIGHTNESS)
+                val rules = RuleSnapshot.decode(prefs.all)
+                projectionBlocked = packageName in rules.blockedProjection
+                screenshotBlocked = packageName in rules.blockedScreenshots
+                followBrightness = packageName in rules.systemBrightness
             }
             preferences = prefs
             reload()
@@ -94,7 +97,7 @@ class ModuleEntry : XposedModule() {
             MediaProjectionManager::class.java.declaredMethods.filter {
                 it.name == "createScreenCaptureIntent"
             }.also { check(it.isNotEmpty()) }.forEach { method -> intercept(method) { chain ->
-                if (captureBlocked) Intent().setComponent(ComponentName(
+                if (projectionBlocked) Intent().setComponent(ComponentName(
                     "net.forgetwolf.norecord", "net.forgetwolf.norecord.CaptureBlockedActivity"))
                 else chain.proceed()
             } }
@@ -104,14 +107,14 @@ class ModuleEntry : XposedModule() {
             MediaProjectionManager::class.java.declaredMethods.filter {
                 it.name == "getMediaProjection"
             }.forEach { method -> intercept(method) { chain ->
-                if (captureBlocked) null else chain.proceed()
+                if (projectionBlocked) null else chain.proceed()
             } }
         }
         install("app.accessibility-screenshot") {
             AccessibilityService::class.java.declaredMethods.filter {
                 it.name == "takeScreenshot" || it.name == "takeScreenshotOfWindow"
             }.also { check(it.isNotEmpty()) }.forEach { method -> intercept(method) { chain ->
-                if (!captureBlocked) chain.proceed() else {
+                if (!screenshotBlocked) chain.proceed() else {
                     val executor = chain.args.filterIsInstance<Executor>().firstOrNull()
                     val callback = chain.args.filterIsInstance<AccessibilityService.TakeScreenshotCallback>().firstOrNull()
                     if (executor != null && callback != null) executor.execute {
@@ -121,12 +124,19 @@ class ModuleEntry : XposedModule() {
                 }
             } }
         }
+        install("app.accessibility-screenshot-action") {
+            val method = AccessibilityService::class.java.getDeclaredMethod("performGlobalAction", Int::class.javaPrimitiveType)
+            intercept(method) { chain ->
+                if (screenshotBlocked && chain.args[0] == AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) false
+                else chain.proceed()
+            }
+        }
         install("app.projection-display") {
             // A previously obtained MediaProjection must not start a new virtual display either.
             MediaProjection::class.java.declaredMethods.filter {
                 it.name == "createVirtualDisplay"
             }.also { check(it.isNotEmpty()) }.forEach { method -> intercept(method) { chain ->
-                if (captureBlocked) null else chain.proceed()
+                if (projectionBlocked) null else chain.proceed()
             } }
         }
         install("app.window-brightness") {

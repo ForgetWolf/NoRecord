@@ -20,7 +20,8 @@ data class SettingsState(
     val framework: String = "等待 LSPosed 连接",
     val uiScope: Boolean = false,
     val apps: List<ScopedApp> = emptyList(),
-    val blockedCapture: Set<String> = emptySet(),
+    val blockedProjection: Set<String> = emptySet(),
+    val blockedScreenshots: Set<String> = emptySet(),
     val systemBrightness: Set<String> = emptySet(),
     val error: String? = null,
 )
@@ -31,8 +32,10 @@ class SettingsRepository(private val context: Context) : XposedServiceHelper.OnS
     private val local = context.createDeviceProtectedStorageContext()
         .getSharedPreferences(Rules.GROUP, Context.MODE_PRIVATE)
     private var service: XposedService? = null
+    private val initial = RuleSnapshot.decode(local.all)
     private val mutable = MutableStateFlow(SettingsState(
-        blockedCapture = Rules.packages(local.all, Rules.CAPTURE),
+        blockedProjection = initial.blockedProjection,
+        blockedScreenshots = initial.blockedScreenshots,
         systemBrightness = Rules.packages(local.all, Rules.BRIGHTNESS),
     ))
     val state = mutable.asStateFlow()
@@ -87,17 +90,21 @@ class SettingsRepository(private val context: Context) : XposedServiceHelper.OnS
     }
 
     fun setRule(packageName: String, key: String, enabled: Boolean) {
-        require(key == Rules.CAPTURE || key == Rules.BRIGHTNESS)
+        require(key in setOf(Rules.PROJECTION, Rules.SCREENSHOT, Rules.BRIGHTNESS))
         jobs.launch { lock.withLock {
             if (!mutable.value.connected || mutable.value.apps.none { it.packageName == packageName }) return@withLock
-            val before = if (key == Rules.CAPTURE) mutable.value.blockedCapture else mutable.value.systemBrightness
-            val next = if (enabled) before + packageName else before - packageName
-            if (!local.edit().putStringSet(key, next).commit()) {
+            val state = mutable.value
+            val next = RuleSnapshot(state.blockedProjection, state.blockedScreenshots, state.systemBrightness)
+                .withRule(packageName, key, enabled)
+            if (!local.edit().putStringSet(Rules.PROJECTION, next.blockedProjection)
+                    .putStringSet(Rules.SCREENSHOT, next.blockedScreenshots)
+                    .putStringSet(Rules.BRIGHTNESS, next.systemBrightness)
+                    .remove(Rules.LEGACY_CAPTURE).commit()) {
                 mutable.value = mutable.value.copy(error = "配置保存失败，请重试")
                 return@withLock
             }
-            mutable.value = if (key == Rules.CAPTURE) mutable.value.copy(blockedCapture = next)
-                else mutable.value.copy(systemBrightness = next)
+            mutable.value = mutable.value.copy(blockedProjection = next.blockedProjection,
+                blockedScreenshots = next.blockedScreenshots, systemBrightness = next.systemBrightness)
             try {
                 val current = checkNotNull(service)
                 publish(current, current.scope.toSet())
@@ -109,9 +116,11 @@ class SettingsRepository(private val context: Context) : XposedServiceHelper.OnS
     }
 
     private fun publish(current: XposedService, selected: Set<String>) {
-        val rules = RuleSnapshot(mutable.value.blockedCapture, mutable.value.systemBrightness).forScope(selected)
+        val rules = RuleSnapshot(mutable.value.blockedProjection, mutable.value.blockedScreenshots, mutable.value.systemBrightness).forScope(selected)
         check(current.getRemotePreferences(Rules.GROUP).edit()
-            .putStringSet(Rules.CAPTURE, rules.blockedCapture)
+            .putStringSet(Rules.PROJECTION, rules.blockedProjection)
+            .putStringSet(Rules.SCREENSHOT, rules.blockedScreenshots)
+            .remove(Rules.LEGACY_CAPTURE)
             .putStringSet(Rules.BRIGHTNESS, rules.systemBrightness)
             .commit()) { "Remote commit failed" }
     }

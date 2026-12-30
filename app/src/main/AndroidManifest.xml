@@ -1,5 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- LSPosed scope can contain any package, including apps without launcher activities.
+         Static queries cannot describe this user-selected list. This module needs their labels/icons. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <application android:name=".ChoiceApplication" android:label="NoRecord"
         android:icon="@drawable/ic_launcher" android:allowBackup="false"
         android:supportsRtl="true" android:theme="@style/Theme.NoRecord">
